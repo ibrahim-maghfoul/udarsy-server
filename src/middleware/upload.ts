@@ -75,8 +75,8 @@ export async function processProfileImage(req: any, _res: Response, next: NextFu
     if (!req.file) return next();
     try {
         const id = uuid();
-        const originalKey = `profile/original/${id}.png`;
-        const displayKey  = `profile/optimized/${id}.webp`;
+        const originalKey = `uploads/profile/originals/${id}.png`;
+        const displayKey  = `uploads/profile/optimized/${id}.webp`;
         await dualUpload(req.file.buffer, originalKey, displayKey,
             { width: 600, height: 600, fit: 'cover', webpQuality: 85 }
         );
@@ -100,8 +100,8 @@ export async function processCoverImage(req: any, _res: Response, next: NextFunc
     if (!req.file) return next();
     try {
         const id = uuid();
-        const originalKey = `cover/original/${id}.png`;
-        const displayKey  = `cover/optimized/${id}.webp`;
+        const originalKey = `uploads/cover/originals/${id}.png`;
+        const displayKey  = `uploads/cover/optimized/${id}.webp`;
         await dualUpload(req.file.buffer, originalKey, displayKey,
             { width: 1920, height: 640, fit: 'cover', webpQuality: 80 }
         );
@@ -124,7 +124,7 @@ export const resourceUpload = multer({
             const userId = req.userId || 'anonymous';
             const title = (req.body?.resourceTitle || 'resource').replace(/[^a-z0-9]/gi, '_').toLowerCase();
             const ext = path.extname(safeFilename(file.originalname)).toLowerCase();
-            cb(null, `resources/${userId}-${title}-${uuid()}${ext}`);
+            cb(null, `uploads/contributions/${userId}-${title}-${uuid()}${ext}`);
         },
     }),
     limits: { fileSize: 10 * 1024 * 1024 },
@@ -152,7 +152,7 @@ export async function processVerificationDoc(req: any, _res: Response, next: Nex
         const isPdf = req.file.mimetype === 'application/pdf';
 
         if (isPdf) {
-            const key = `verifications/${uuid()}.pdf`;
+            const key = `uploads/verifications/${uuid()}.pdf`;
             await r2Client.send(new PutObjectCommand({
                 Bucket: BUCKET,
                 Key: key,
@@ -163,11 +163,11 @@ export async function processVerificationDoc(req: any, _res: Response, next: Nex
         } else {
             const id = uuid();
             await dualUpload(req.file.buffer,
-                `verifications/original/${id}.png`,
-                `verifications/optimized/${id}.webp`,
+                `uploads/verifications/originals/${id}.png`,
+                `uploads/verifications/optimized/${id}.webp`,
                 { width: 2000, height: 2000, webpQuality: 90 }
             );
-            const key = `verifications/optimized/${id}.webp`;
+            const key = `uploads/verifications/optimized/${id}.webp`;
             req.file.key = key;
         }
         next();
@@ -186,7 +186,7 @@ export const videoUpload = multer({
         key: (req: any, file: Express.Multer.File, cb: KeyCb) => {
             const userId = req.userId || 'anonymous';
             const ext = path.extname(safeFilename(file.originalname)).toLowerCase();
-            cb(null, `videos/${userId}-demo-${uuid()}${ext}`);
+            cb(null, `uploads/videos/demos/${userId}-${uuid()}${ext}`);
         },
     }),
     limits: { fileSize: 500 * 1024 * 1024 },
@@ -207,7 +207,7 @@ export const courseUpload = multer({
             const userId = req.userId || 'anonymous';
             const ext = path.extname(safeFilename(file.originalname)).toLowerCase();
             const isVideo = ['.mp4', '.webm', '.mov', '.avi', '.mkv'].includes(ext);
-            const prefix = isVideo ? `videos/courses/${userId}` : `documents/courses/${userId}`;
+            const prefix = isVideo ? `uploads/videos/courses/${userId}` : `uploads/documents/courses/${userId}`;
             cb(null, `${prefix}/${uuid()}${ext}`);
         },
     }),
@@ -227,7 +227,7 @@ export const roomFileUpload = multer({
         contentType: multerS3.AUTO_CONTENT_TYPE,
         key: (_req: Request, file: Express.Multer.File, cb: KeyCb) => {
             const safeName = safeFilename(file.originalname);
-            cb(null, `room-files/${uuid()}-${safeName}`);
+            cb(null, `uploads/room-files/${uuid()}-${safeName}`);
         },
     }),
     limits: { fileSize: 50 * 1024 * 1024 },

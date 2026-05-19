@@ -47,10 +47,14 @@ export class NewsController {
         }
     }
 
-    // GET /api/news/:id
+    // GET /api/news/:id  (also accepts a slug)
     static async getNewsById(req: AuthRequest, res: Response): Promise<void> {
         try {
-            const news = await News.findById(req.params.id).lean();
+            // Try by _id first; fall back to slug for SEO-friendly URLs
+            let news = await News.findById(req.params.id).lean();
+            if (!news) {
+                news = await News.findOne({ slug: req.params.id }).lean();
+            }
             if (!news) {
                 res.status(404).json({ error: 'News not found' });
                 return;

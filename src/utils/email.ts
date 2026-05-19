@@ -11,7 +11,7 @@ const getResend = () => {
     return _resend;
 };
 
-const LOGO_R2_KEY = 'assets/logo.png';
+const LOGO_R2_KEY = 'uploads/assets/logo.png';
 const LOGO_URL = r2Url(LOGO_R2_KEY);
 
 /** Called once at server startup — uploads logo.png to R2 so it's reachable by email clients. */

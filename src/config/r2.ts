@@ -15,9 +15,13 @@ export function r2Url(key: string): string {
     return `https://${config.r2.publicDomain}/${key}`;
 }
 
-/** Extract the R2 object key from a full public URL */
+/** Extract the R2 object key from a full public URL — works with any domain (old or new) */
 export function r2Key(url: string): string {
-    return url.replace(`https://${config.r2.publicDomain}/`, '');
+    try {
+        return new URL(url).pathname.slice(1);
+    } catch {
+        return url.replace(`https://${config.r2.publicDomain}/`, '');
+    }
 }
 
 /** Delete an object from R2. Accepts a full public URL or a raw key. Silently ignores errors. */

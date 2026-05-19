@@ -10,14 +10,17 @@ export const connectDatabase = async (): Promise<void> => {
 
         const options = {
             autoIndex: true,
-            serverSelectionTimeoutMS: 5000,
-            // Connection pool: allow up to 10 concurrent connections
+            serverSelectionTimeoutMS: 10000,
             maxPoolSize: 10,
             minPoolSize: 2,
-            // Socket timeout: don't wait forever on slow queries
-            socketTimeoutMS: 30000,
-            // Heartbeat: detect primary changes faster
+            socketTimeoutMS: 45000,
+            connectTimeoutMS: 10000,
             heartbeatFrequencyMS: 10000,
+            // Close idle connections after 60s to prevent stale SSL sessions on Windows
+            maxIdleTimeMS: 60000,
+            // Retry on transient network/SSL errors
+            retryWrites: true,
+            retryReads: true,
         };
 
         await mongoose.connect(uri, options);

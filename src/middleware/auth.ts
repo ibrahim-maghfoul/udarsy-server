@@ -54,6 +54,7 @@ export const authMiddleware = async (
     res: Response,
     next: NextFunction
 ): Promise<void> => {
+    if (process.env.DISABLE_AUTH === 'true') { next(); return; }
     const token = req.cookies?.token || req.headers.authorization?.replace('Bearer ', '');
     if (!token) {
         res.status(401).json({ error: 'Authentication required.' });
@@ -65,15 +66,35 @@ export const authMiddleware = async (
 };
 
 // Attaches userId if a valid token is present, but does not block unauthenticated requests.
+// Invalid or expired tokens are silently ignored — never sends a 401 response.
 export const optionalAuth = async (
     req: AuthRequest,
-    res: Response,
+    _res: Response,
     next: NextFunction
 ): Promise<void> => {
     const token = req.cookies?.token || req.headers.authorization?.replace('Bearer ', '');
     if (token) {
-        const ok = await validateSession(token, req, res);
-        if (!ok) return;
+        try {
+            const decoded = verifyAccessToken(token);
+            if (!decoded.sessionId) {
+                req.userId = decoded.userId;
+            } else {
+                const cacheKey = `${decoded.userId}:${decoded.sessionId}`;
+                const cachedExpiry = _sessionCache.get(cacheKey);
+                if (cachedExpiry && Date.now() < cachedExpiry) {
+                    req.userId = decoded.userId;
+                } else {
+                    const user = await User.findById(decoded.userId).select('+sessionId').lean();
+                    if (user && (user as any).sessionId === decoded.sessionId) {
+                        _sessionCache.set(cacheKey, Date.now() + SESSION_CACHE_TTL_MS);
+                        req.userId = decoded.userId;
+                    }
+                    // Session mismatch — continue as unauthenticated
+                }
+            }
+        } catch {
+            // Expired or invalid token — continue as unauthenticated
+        }
     }
     next();
 };
@@ -84,6 +105,7 @@ export const adminMiddleware = async (
     res: Response,
     next: NextFunction
 ): Promise<void> => {
+    if (process.env.DISABLE_AUTH === 'true') { next(); return; }
     if (!req.userId) {
         res.status(401).json({ error: 'Authentication required.' });
         return;

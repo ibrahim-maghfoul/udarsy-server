@@ -314,6 +314,70 @@ router.post('/generate-poster-image', authMiddleware, adminMiddleware, async (re
     }
 });
 
+// ─── POST /generate-from-image ───────────────────────────────────────────────
+// Image-to-image: downloads sourceImageUrl, sends to OpenAI images/edits with gpt-image-1
+
+router.post('/generate-from-image', authMiddleware, adminMiddleware, async (req: Request, res: Response) => {
+    try {
+        const { sourceImageUrl, sourceImageBase64, prompt, size = '1536x1024' } = req.body;
+        if (!prompt) return res.status(400).json({ error: 'prompt is required' });
+        if (!sourceImageUrl && !sourceImageBase64) return res.status(400).json({ error: 'sourceImageUrl or sourceImageBase64 is required' });
+
+        const openaiKey = process.env.OPENAI_API_KEY;
+        if (!openaiKey) return res.status(500).json({ error: 'OPENAI_API_KEY not set in backend .env' });
+
+        let imgBuffer: Buffer;
+        let contentType: string;
+
+        if (sourceImageBase64) {
+            // Data URL from local file: "data:image/jpeg;base64,..."
+            const match = (sourceImageBase64 as string).match(/^data:([^;]+);base64,(.+)$/);
+            if (!match) return res.status(400).json({ error: 'Invalid base64 image format' });
+            contentType = match[1];
+            imgBuffer = Buffer.from(match[2], 'base64');
+        } else {
+            // Download from remote URL
+            const imgRes = await fetch(sourceImageUrl, {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Referer': new URL(sourceImageUrl).origin + '/',
+                },
+            });
+            if (!imgRes.ok) return res.status(400).json({ error: `Failed to fetch source image: HTTP ${imgRes.status}` });
+            imgBuffer = Buffer.from(await imgRes.arrayBuffer());
+            contentType = imgRes.headers.get('content-type') || 'image/jpeg';
+        }
+
+        // Build multipart FormData for OpenAI images/edits
+        const formData = new FormData();
+        formData.append('model', 'gpt-image-1');
+        formData.append('prompt', prompt);
+        formData.append('n', '1');
+        formData.append('size', size);
+        formData.append('image', new Blob([imgBuffer], { type: contentType }), 'source.jpg');
+
+        const response = await fetch('https://api.openai.com/v1/images/edits', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${openaiKey}` },
+            body: formData as any,
+        });
+
+        const data = await response.json() as any;
+        if (!response.ok) {
+            return res.status(500).json({ error: data.error?.message || `OpenAI HTTP ${response.status}` });
+        }
+
+        const results = (data.data || [])
+            .map((img: any) => ({ url: img.url || (img.b64_json ? `data:image/png;base64,${img.b64_json}` : null) }))
+            .filter((r: any) => r.url);
+
+        return res.json({ data: results });
+    } catch (error: any) {
+        console.error('generate-from-image error:', error);
+        return res.status(500).json({ error: error.message });
+    }
+});
+
 // ─── POST /save-session ───────────────────────────────────────────────────────
 // Saves one poster image + upserts session.json metadata under data/content-sessions/{topicId}/
 
@@ -447,7 +511,7 @@ router.post('/save-poster-image', async (req: Request, res: Response) => {
         const buffer = Buffer.from(await imgResponse.arrayBuffer());
 
         const safeFilename = filename.replace(/[^a-z0-9_\-\.]/gi, '_') + '.png';
-        const key = `posters/${crypto.randomUUID()}-${safeFilename}`;
+        const key = `uploads/posters/${crypto.randomUUID()}-${safeFilename}`;
 
         await r2Client.send(new PutObjectCommand({
             Bucket: config.r2.bucket,
@@ -476,7 +540,7 @@ router.post('/save-logo-overlay', async (req: Request, res: Response) => {
 
         const safeFilename = filename.replace(/[^a-z0-9_\-\.]/gi, '_');
         const finalName = safeFilename.endsWith('.png') ? safeFilename : safeFilename + '.png';
-        const key = `posters/logo-overlay/${crypto.randomUUID()}-${finalName}`;
+        const key = `uploads/posters/logo-overlay/${crypto.randomUUID()}-${finalName}`;
 
         await r2Client.send(new PutObjectCommand({
             Bucket: config.r2.bucket,
