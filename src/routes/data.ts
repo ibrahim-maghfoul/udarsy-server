@@ -13,11 +13,15 @@ const curriculumCache = (_req: Request, res: Response, next: NextFunction) => {
 
 // --- Public read endpoints ---
 router.get('/schools', curriculumCache, DataController.getSchools);
+router.get('/levels/all', curriculumCache, DataController.getAllLevelsForSitemap);
 router.get('/levels/:schoolId', curriculumCache, DataController.getLevels);
+router.get('/guidances/all', curriculumCache, DataController.getAllGuidancesForSitemap);
 router.get('/guidances/:levelId', curriculumCache, DataController.getGuidances);
+router.get('/subjects/all', curriculumCache, DataController.getAllSubjectsForSitemap);
 router.get('/subjects/:guidanceId', curriculumCache, DataController.getSubjects);
 router.get('/subject/by-slug/:slug', curriculumCache, DataController.getSubjectBySlug);
 router.get('/guidance/by-slug/:slug', curriculumCache, DataController.getGuidanceBySlug);
+router.get('/lessons/all', curriculumCache, DataController.getAllLessonsForSitemap);
 router.get('/lessons/:subjectId', curriculumCache, DataController.getLessons);
 router.get('/lesson/by-slug/:slug', curriculumCache, DataController.getLessonBySlug);
 router.get('/lesson/:lessonId', DataController.getLessonById);

@@ -197,6 +197,79 @@ export class DataController {
         }
     }
 
+    // Sitemap-only: all levels as { levelSlug, schoolSlug } for building /explore/[school]/[level] URLs
+    static async getAllLevelsForSitemap(_req: AuthRequest, res: Response): Promise<void> {
+        try {
+            const CACHE_KEY = 'sitemap:levels';
+            const cached = cache.get<any[]>(CACHE_KEY);
+            if (cached) { res.json(cached); return; }
+
+            const [schools, levels] = await Promise.all([
+                School.find({}, { title: 1 }).lean(),
+                Level.find({}, { title: 1, schoolId: 1 }).lean(),
+            ]);
+            const schoolMap = new Map((schools as any[]).map(s => [String(s._id), generateSlug(s.title)]));
+            const result = (levels as any[])
+                .filter(l => schoolMap.has(String(l.schoolId)))
+                .map(l => ({
+                    levelSlug: generateSlug(l.title),
+                    schoolSlug: schoolMap.get(String(l.schoolId)),
+                }));
+            cache.set(CACHE_KEY, result, 3600);
+            res.json(result);
+        } catch (error) {
+            res.status(500).json({ error: 'Failed to get levels for sitemap' });
+        }
+    }
+
+    // Sitemap-only: all guidances as { _id, slug }
+    static async getAllGuidancesForSitemap(_req: AuthRequest, res: Response): Promise<void> {
+        try {
+            const CACHE_KEY = 'sitemap:guidances';
+            const cached = cache.get<any[]>(CACHE_KEY);
+            if (cached) { res.json(cached); return; }
+
+            const raw = await Guidance.find({}, { title: 1 }).lean();
+            const result = raw.map((g: any) => ({ _id: g._id, slug: generateSlug(g.title) }));
+            cache.set(CACHE_KEY, result, 3600);
+            res.json(result);
+        } catch (error) {
+            res.status(500).json({ error: 'Failed to get guidances for sitemap' });
+        }
+    }
+
+    // Sitemap-only: all subjects as { _id, slug }
+    static async getAllSubjectsForSitemap(_req: AuthRequest, res: Response): Promise<void> {
+        try {
+            const CACHE_KEY = 'sitemap:subjects';
+            const cached = cache.get<any[]>(CACHE_KEY);
+            if (cached) { res.json(cached); return; }
+
+            const raw = await Subject.find({}, { title: 1 }).lean();
+            const result = raw.map((s: any) => ({ _id: s._id, slug: generateSlug(s.title) }));
+            cache.set(CACHE_KEY, result, 3600);
+            res.json(result);
+        } catch (error) {
+            res.status(500).json({ error: 'Failed to get subjects for sitemap' });
+        }
+    }
+
+    // Sitemap-only: all lessons as { _id, slug } — lightweight, no full content
+    static async getAllLessonsForSitemap(_req: AuthRequest, res: Response): Promise<void> {
+        try {
+            const CACHE_KEY = 'sitemap:lessons';
+            const cached = cache.get<any[]>(CACHE_KEY);
+            if (cached) { res.json(cached); return; }
+
+            const raw = await Lesson.find({}, { title: 1 }).lean();
+            const result = raw.map((l: any) => ({ _id: l._id, slug: generateSlug(l.title) }));
+            cache.set(CACHE_KEY, result, 3600);
+            res.json(result);
+        } catch (error) {
+            res.status(500).json({ error: 'Failed to get lessons for sitemap' });
+        }
+    }
+
     // Get lesson by slug — two-phase: lightweight slug index → full lesson by _id
     static async getLessonBySlug(req: AuthRequest, res: Response): Promise<void> {
         try {
