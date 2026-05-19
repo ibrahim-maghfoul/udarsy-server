@@ -244,7 +244,7 @@ export const AnalyticsController = {
       events: [{
         name: 'page_view',
         params: {
-          page_location: `https://udarsy.ma${path}`,
+          page_location: `https://www.udarsy.com${path}`,
           page_path:     path,
           page_title:    title ?? path,
           page_referrer: referrer ?? req.headers.referer ?? '',
