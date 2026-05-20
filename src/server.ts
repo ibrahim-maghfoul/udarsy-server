@@ -37,6 +37,7 @@ import { verifyAccessToken } from './utils/auth';
 import { ensureLogoUploaded } from './utils/email';
 
 const app: Application = express();
+app.set('trust proxy', 1); // Cloudflare sits in front — trust the first proxy hop
 const server = http.createServer(app);
 
 // Initialize Socket.io
