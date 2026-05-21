@@ -54,7 +54,14 @@ export const authMiddleware = async (
     res: Response,
     next: NextFunction
 ): Promise<void> => {
-    if (process.env.DISABLE_AUTH === 'true') { next(); return; }
+    if (process.env.DISABLE_AUTH === 'true') {
+        const token = req.cookies?.token || req.headers.authorization?.replace('Bearer ', '');
+        if (token) {
+            try { req.userId = verifyAccessToken(token).userId; } catch {}
+        }
+        next();
+        return;
+    }
     const token = req.cookies?.token || req.headers.authorization?.replace('Bearer ', '');
     if (!token) {
         res.status(401).json({ error: 'Authentication required.' });

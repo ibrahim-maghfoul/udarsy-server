@@ -41,3 +41,4 @@ uploads/
 
 # Secrets
 keys.json
+.gstack/
