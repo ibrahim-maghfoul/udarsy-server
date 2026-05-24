@@ -182,7 +182,16 @@ export class DataController {
             );
             if (!guidance) { res.status(404).json({ error: 'Guidance not found' }); return; }
             const resolvedSlug = guidance.slug ?? generateSlug((guidance.title ?? '').trim());
-            res.json({ ...guidance, slug: resolvedSlug });
+            const level = await Level.findById((guidance as any).levelId).lean();
+            const school = level ? await School.findById((level as any).schoolId).lean() : null;
+            const siblingCount = await Guidance.countDocuments({ levelId: (guidance as any).levelId });
+            res.json({
+                ...guidance,
+                slug: resolvedSlug,
+                implicit: siblingCount <= 1,
+                level: level ? { _id: (level as any)._id, title: (level as any).title, slug: generateSlug((level as any).title) } : null,
+                school: school ? { _id: (school as any)._id, title: (school as any).title, slug: generateSlug((school as any).title) } : null,
+            });
         } catch (error) {
             console.error('Get guidance by slug error:', error);
             res.status(500).json({ error: 'Failed to get guidance' });
@@ -300,13 +309,25 @@ export class DataController {
 
     // Fetch a guidance by its canonical _id. Use this for in-app navigation; slugs are
     // not unique (multiple guidances share the same title slug — see find-guidance-collisions.ts).
+    // Response includes the parent { level, school } and an `implicit` flag (true when the
+    // level has exactly one guidance) so callers can construct the hierarchical /courses URL
+    // without making N follow-up requests just to walk up the curriculum tree.
     static async getGuidanceById(req: AuthRequest, res: Response): Promise<void> {
         try {
             const { id } = req.params;
             if (!id) { res.status(400).json({ error: 'Invalid guidance ID' }); return; }
             const guidance = await Guidance.findById(id).lean();
             if (!guidance) { res.status(404).json({ error: 'Guidance not found' }); return; }
-            res.json({ ...guidance, slug: generateSlug((guidance as any).title) });
+            const level = await Level.findById((guidance as any).levelId).lean();
+            const school = level ? await School.findById((level as any).schoolId).lean() : null;
+            const siblingCount = await Guidance.countDocuments({ levelId: (guidance as any).levelId });
+            res.json({
+                ...guidance,
+                slug: generateSlug((guidance as any).title),
+                implicit: siblingCount <= 1,
+                level: level ? { _id: (level as any)._id, title: (level as any).title, slug: generateSlug((level as any).title) } : null,
+                school: school ? { _id: (school as any)._id, title: (school as any).title, slug: generateSlug((school as any).title) } : null,
+            });
         } catch (error) {
             console.error('Get guidance by id error:', error);
             res.status(500).json({ error: 'Failed to get guidance' });
