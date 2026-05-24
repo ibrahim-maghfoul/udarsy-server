@@ -58,12 +58,11 @@ export class AuthController {
                 referredBy: referralCode || undefined,
                 isPremium: false,
                 progress: {
-                    totalLessons: 0,
-                    completedLessons: 0,
                     learningTime: 0,
                     documentsOpened: 0,
-                    usageTime: 0,
+                    videosWatched: 0,
                     savedNews: [],
+                    lessons: [],
                 },
                 settings: {
                     notifications: true,
@@ -277,12 +276,11 @@ export class AuthController {
                     affiliateCode,
                     referredBy: referralCode || undefined,
                     progress: {
-                        totalLessons: 0,
-                        completedLessons: 0,
                         learningTime: 0,
                         documentsOpened: 0,
-                        usageTime: 0,
+                        videosWatched: 0,
                         savedNews: [],
+                        lessons: [],
                     },
                     settings: {
                         notifications: true,

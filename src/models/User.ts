@@ -56,12 +56,9 @@ export interface IUser extends Document {
     schoolName?: string;
     studyLocation?: string;
     progress: {
-        totalLessons: number;
-        completedLessons: number;
-        learningTime: number; // in minutes
+        learningTime: number; // minutes — sum of per-lesson time spent
         documentsOpened: number;
         videosWatched: number;
-        usageTime: number;
         timeSpentHistory: {
             date: string; // YYYY-MM-DD
             minutes: number;
@@ -69,13 +66,14 @@ export interface IUser extends Document {
         }[];
         savedNews: string[];
         lessons: {
-            lessonId: string;
-            subjectId: string;
+            lessonId: string;   // canonical: the lesson's _id
+            subjectId: string;  // resolved server-side from the lesson
+            guidanceId: string; // resolved server-side — ties progress to the user's path
             isFavorite: boolean;
             lastAccessed: Date;
-            totalTimeSpent: number;
+            totalTimeSpent: number; // seconds
             completedResources: string[];
-            totalResourcesCount: number;
+            totalResourcesCount: number; // snapshot of the lesson's resource count
         }[];
     };
     settings: {
@@ -141,12 +139,9 @@ const UserSchema = new Schema<IUser>({
     schoolName: String,
     studyLocation: String,
     progress: {
-        totalLessons: { type: Number, default: 0 },
-        completedLessons: { type: Number, default: 0 },
         learningTime: { type: Number, default: 0 },
         documentsOpened: { type: Number, default: 0 },
         videosWatched: { type: Number, default: 0 },
-        usageTime: { type: Number, default: 0 },
         timeSpentHistory: [{
             date: { type: String, required: true },
             minutes: { type: Number, default: 0 },
@@ -155,7 +150,8 @@ const UserSchema = new Schema<IUser>({
         savedNews: { type: [String], default: [] },
         lessons: [{
             lessonId: { type: String, required: true },
-            subjectId: { type: String, required: true },
+            subjectId: { type: String, default: '' },
+            guidanceId: { type: String, default: '' },
             isFavorite: { type: Boolean, default: false },
             lastAccessed: { type: Date, default: Date.now },
             totalTimeSpent: { type: Number, default: 0 },
@@ -198,32 +194,11 @@ const UserSchema = new Schema<IUser>({
     timestamps: true,
 });
 
-// Pre-save hook to seed timeSpentHistory for new users
-UserSchema.pre('save', function(next) {
-    if (this.isNew && (!this.progress.timeSpentHistory || this.progress.timeSpentHistory.length === 0)) {
-        const history = [];
-        const today = new Date();
-        // Generate last 7 days including today
-        for (let i = 6; i >= 0; i--) {
-            const d = new Date(today);
-            d.setDate(today.getDate() - i);
-            const dateStr = d.toISOString().split('T')[0];
-            // Random minutes between 15 and 120
-            const randomMinutes = Math.floor(Math.random() * (120 - 15 + 1) + 15);
-            history.push({ date: dateStr, minutes: randomMinutes });
-        }
-        this.progress.timeSpentHistory = history;
-        
-        // Also update total learningTime to match the seeded data
-        this.progress.learningTime = history.reduce((sum, entry) => sum + entry.minutes, 0);
-    }
-    next();
-});
-
 // Indexes for better query performance
 UserSchema.index({ email: 1 });                              // login lookup
 UserSchema.index({ 'progress.lessons.lessonId': 1 });
 UserSchema.index({ 'progress.lessons.subjectId': 1 });
+UserSchema.index({ 'progress.lessons.guidanceId': 1 });
 UserSchema.index({ role: 1 });
 UserSchema.index({ 'selectedPath.guidanceId': 1 });
 UserSchema.index({ 'subscription.plan': 1 });

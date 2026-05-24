@@ -5,9 +5,19 @@ import { resourceUpload } from '../middleware/upload';
 
 const router = Router();
 
-// Cache-Control for semi-static curriculum data (browser + CDN can cache for 60s, stale-while-revalidate for 5 min)
+// Cache-Control for semi-static curriculum data — only attached to successful (2xx)
+// responses. Without the status check, 4xx/5xx errors get cached too and browsers serve
+// stale failures back even after the backend recovers.
 const curriculumCache = (_req: Request, res: Response, next: NextFunction) => {
-    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const originalEnd = res.end.bind(res);
+    (res as any).end = function (...args: any[]) {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+            res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+        } else {
+            res.set('Cache-Control', 'no-store');
+        }
+        return originalEnd(...args);
+    };
     next();
 };
 
@@ -20,7 +30,13 @@ router.get('/guidances/:levelId', curriculumCache, DataController.getGuidances);
 router.get('/subjects/all', curriculumCache, DataController.getAllSubjectsForSitemap);
 router.get('/subjects/:guidanceId', curriculumCache, DataController.getSubjects);
 router.get('/subject/by-slug/:slug', curriculumCache, DataController.getSubjectBySlug);
+router.get('/subject/:id', curriculumCache, DataController.getSubjectById);
 router.get('/guidance/by-slug/:slug', curriculumCache, DataController.getGuidanceBySlug);
+router.get('/guidance/:id', curriculumCache, DataController.getGuidanceById);
+// path-resolve is intentionally uncached. Browsers were poisoning their HTTP cache with
+// stale 404s from earlier failed lookups (e.g. before the endpoint existed), then serving
+// those 404s back even after the backend was fixed.
+router.get('/path-resolve', DataController.resolveCurriculumPath);
 router.get('/lessons/all', curriculumCache, DataController.getAllLessonsForSitemap);
 router.get('/lessons/:subjectId', curriculumCache, DataController.getLessons);
 router.get('/lesson/by-slug/:slug', curriculumCache, DataController.getLessonBySlug);

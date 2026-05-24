@@ -31,6 +31,20 @@ function generateSlug(title: string): string {
         .replace(/^-|-$/g, '') || 'subject';
 }
 
+// Invalidate every cache that depends on lesson contents (resources, titles, _id list).
+// Called after any mutation that adds/removes/changes a lesson or its resources.
+// Why: subject aggregates (lessonIds, totalResources), single-lesson slug cache, and the
+// slug-index cache all derive from Lesson docs. Without this, the subject cards keep
+// showing stale "10/12" counts and progress lookups miss newly-added lessons.
+function invalidateLessonRelatedCaches(): void {
+    cache.invalidatePrefix('curriculum:lessons');     // lessons-by-subject
+    cache.invalidatePrefix('curriculum:subjects');    // subjects with aggregated lessonIds/totalResources
+    cache.invalidatePrefix('lesson:slug');             // single lesson by slug
+    cache.del('curriculum:lesson-slug-index');         // slug -> _id index
+    cache.invalidatePrefix('guidance-resource-count'); // per-guidance totals
+    cache.del('sitemap:lessons');
+}
+
 export class DataController {
     // Get all schools (cached — rarely changes)
     static async getSchools(_req: AuthRequest, res: Response): Promise<void> {
@@ -109,6 +123,9 @@ export class DataController {
                 {
                     $addFields: {
                         lessonCount: { $size: '$_lessons' },
+                        _lessonData: {
+                            $map: { input: '$_lessons', as: 'l', in: { _id: '$$l._id', title: '$$l.title' } },
+                        },
                         totalResources: {
                             $sum: {
                                 $map: {
@@ -131,7 +148,16 @@ export class DataController {
                 { $project: { _lessons: 0 } },
                 { $sort: { title: 1 } },
             ]);
-            const subjects = raw.map(s => ({ ...s, slug: generateSlug(s.title) }));
+            const subjects = raw.map(s => {
+                const { _lessonData, ...rest } = s as any;
+                const lessonUuids: string[] = (_lessonData || []).map((l: any) => String(l._id));
+                const lessonSlugs: string[] = (_lessonData || []).map((l: any) => generateSlug(l.title));
+                return {
+                    ...rest,
+                    slug: generateSlug(rest.title),
+                    lessonIds: [...lessonUuids, ...lessonSlugs],
+                };
+            });
             cache.set(CACHE_KEY, subjects);
             res.json(subjects);
         } catch (error) {
@@ -150,12 +176,156 @@ export class DataController {
                 all = await Guidance.find().lean();
                 cache.set(CACHE_KEY, all, 300);
             }
-            const guidance = all!.find((g: any) => generateSlug(g.title) === slug);
+            // Prefer stored slug field; fall back to computing from title
+            const guidance = all!.find((g: any) =>
+                g.slug === slug || generateSlug((g.title ?? '').trim()) === slug
+            );
             if (!guidance) { res.status(404).json({ error: 'Guidance not found' }); return; }
-            res.json({ ...guidance, slug });
+            const resolvedSlug = guidance.slug ?? generateSlug((guidance.title ?? '').trim());
+            res.json({ ...guidance, slug: resolvedSlug });
         } catch (error) {
             console.error('Get guidance by slug error:', error);
             res.status(500).json({ error: 'Failed to get guidance' });
+        }
+    }
+
+    // Walk the curriculum tree by title-slugs and return the resolved leaf.
+    // Path segments come in as ?p=schoolSlug&p=levelSlug&p=(guidanceSlug|subjectSlug)&...
+    // Up to 5 segments: school / level / (guidance?) / subject / lesson.
+    // Guidance is optional when a level has exactly one guidance (e.g. Primaire/Collège
+    // levels all have a single "General" guidance) — we auto-resolve through it.
+    // Each step matches uniquely within its parent because we cleaned same-parent twins.
+    static async resolveCurriculumPath(req: AuthRequest, res: Response): Promise<void> {
+        try {
+            const raw = (req.query as any).p;
+            // Defensive decode: tolerate inputs that arrive single- or double-URL-encoded
+            // (different Next.js versions return useParams segments at different decoding
+            // levels for non-ASCII paths). We decode until a fixed point so the comparison
+            // is always against raw Unicode.
+            const decodeFully = (s: string): string => {
+                let out = s, prev: string;
+                for (let i = 0; i < 3; i++) {
+                    try { prev = out; out = decodeURIComponent(out); if (out === prev) break; } catch { break; }
+                }
+                return out;
+            };
+            const segs: string[] = (Array.isArray(raw) ? raw : raw ? [raw] : []).map((s: string) => decodeFully(String(s)));
+            if (segs.length === 0) { res.status(400).json({ error: 'No path segments' }); return; }
+
+            const slug = (t?: string) => {
+                const stripNonSlug = /[^a-z0-9؀-ۿ-]/g;
+                const nfd = (t || '').toLowerCase().normalize('NFD');
+                let out = '';
+                for (const ch of nfd) {
+                    const cp = ch.codePointAt(0)!;
+                    if (cp >= 0x0300 && cp <= 0x036F) continue;
+                    out += ch;
+                }
+                return out.replace(/\s+/g, '-').replace(stripNonSlug, '').replace(/-+/g, '-').replace(/^-|-$/g, '') || 'x';
+            };
+
+            // school
+            const schoolSlug = segs[0];
+            const schools = await School.find({}).lean();
+            const school = (schools as any[]).find(s => slug(s.title) === schoolSlug);
+            if (!school) { res.status(404).json({ error: 'School not found' }); return; }
+            const chain: any = { school: { _id: String(school._id), title: school.title, slug: slug(school.title) } };
+            if (segs.length === 1) { res.json({ kind: 'school', chain }); return; }
+
+            // level
+            const levelSlug = segs[1];
+            const levels = await Level.find({ schoolId: String(school._id) }).lean();
+            const level = (levels as any[]).find(l => slug(l.title) === levelSlug);
+            if (!level) { res.status(404).json({ error: 'Level not found' }); return; }
+            chain.level = { _id: String(level._id), title: level.title, slug: slug(level.title) };
+            if (segs.length === 2) { res.json({ kind: 'level', chain }); return; }
+
+            // Try (guidance | subject) — guidance is implicit when only one exists.
+            const guidances = await Guidance.find({ levelId: String(level._id) }).lean();
+            const nextSlug = segs[2];
+
+            // First try matching segs[2] explicitly against a guidance slug. If it matches,
+            // the user wrote the guidance in the URL even if it was implicit (e.g. /…/General/…).
+            // If it doesn't match and the level has only one guidance, treat segs[2] as a
+            // subject slug and auto-resolve the guidance.
+            let guidance: any = (guidances as any[]).find(g => slug(g.title) === nextSlug) || null;
+            let guidanceExplicit = !!guidance;
+            if (!guidance && guidances.length === 1) {
+                guidance = guidances[0];
+                guidanceExplicit = false;
+            }
+            if (!guidance) { res.status(404).json({ error: 'Guidance not found' }); return; }
+            const guidanceIsOnly = guidances.length === 1;
+            chain.guidance = {
+                _id: String(guidance._id),
+                title: guidance.title,
+                slug: slug(guidance.title),
+                // implicit = the URL omitted the guidance segment (only legal when the level
+                // has a single guidance). When the user explicitly wrote it, implicit=false.
+                implicit: guidanceIsOnly && !guidanceExplicit,
+            };
+
+            // If guidance was explicit (segs[2] matched a guidance slug) and there's no more, we're at the guidance level.
+            if (!chain.guidance.implicit && segs.length === 3) {
+                res.json({ kind: 'guidance', chain });
+                return;
+            }
+
+            // subject — index into segs depends on whether guidance was implicit
+            const subjectIdx = chain.guidance.implicit ? 2 : 3;
+            if (segs.length === subjectIdx) {
+                // Implicit guidance, no subject slug given → behave like a level landing.
+                res.json({ kind: 'level', chain });
+                return;
+            }
+            const subjectSlug = segs[subjectIdx];
+            const subjects = await Subject.find({ guidanceId: String(guidance._id) }).lean();
+            const subject = (subjects as any[]).find(s => slug(s.title) === subjectSlug);
+            if (!subject) { res.status(404).json({ error: 'Subject not found' }); return; }
+            chain.subject = { _id: String(subject._id), title: subject.title, slug: slug(subject.title) };
+            if (segs.length === subjectIdx + 1) { res.json({ kind: 'subject', chain }); return; }
+
+            // lesson
+            const lessonSlug = segs[subjectIdx + 1];
+            const lessons = await Lesson.find({ subjectId: String(subject._id) }).lean();
+            const lesson = (lessons as any[]).find(l => slug(l.title) === lessonSlug);
+            if (!lesson) { res.status(404).json({ error: 'Lesson not found' }); return; }
+            chain.lesson = { _id: String(lesson._id), title: lesson.title, slug: slug(lesson.title) };
+            res.json({ kind: 'lesson', chain });
+        } catch (error) {
+            console.error('Resolve curriculum path error:', error);
+            res.status(500).json({ error: 'Failed to resolve path' });
+        }
+    }
+
+    // Fetch a guidance by its canonical _id. Use this for in-app navigation; slugs are
+    // not unique (multiple guidances share the same title slug — see find-guidance-collisions.ts).
+    static async getGuidanceById(req: AuthRequest, res: Response): Promise<void> {
+        try {
+            const { id } = req.params;
+            if (!id) { res.status(400).json({ error: 'Invalid guidance ID' }); return; }
+            const guidance = await Guidance.findById(id).lean();
+            if (!guidance) { res.status(404).json({ error: 'Guidance not found' }); return; }
+            res.json({ ...guidance, slug: generateSlug((guidance as any).title) });
+        } catch (error) {
+            console.error('Get guidance by id error:', error);
+            res.status(500).json({ error: 'Failed to get guidance' });
+        }
+    }
+
+    // Fetch a subject by its canonical _id. In-app navigation should always use this —
+    // 298 subjects share only 27 unique title-slugs (e.g. 29 different "Education Islamique"
+    // subjects exist across guidances), so slug-based lookup is silently wrong.
+    static async getSubjectById(req: AuthRequest, res: Response): Promise<void> {
+        try {
+            const { id } = req.params;
+            if (!id) { res.status(400).json({ error: 'Invalid subject ID' }); return; }
+            const subject = await Subject.findById(id).lean();
+            if (!subject) { res.status(404).json({ error: 'Subject not found' }); return; }
+            res.json({ ...subject, slug: generateSlug((subject as any).title) });
+        } catch (error) {
+            console.error('Get subject by id error:', error);
+            res.status(500).json({ error: 'Failed to get subject' });
         }
     }
 
@@ -168,9 +338,12 @@ export class DataController {
                 all = await Subject.find().lean();
                 cache.set(CACHE_KEY, all, 300);
             }
-            const subject = all.find((s: any) => generateSlug(s.title) === slug);
+            const subject = all.find((s: any) =>
+                s.slug === slug || generateSlug((s.title ?? '').trim()) === slug
+            );
             if (!subject) { res.status(404).json({ error: 'Subject not found' }); return; }
-            res.json({ ...subject, slug });
+            const resolvedSlug = subject.slug ?? generateSlug((subject.title ?? '').trim());
+            res.json({ ...subject, slug: resolvedSlug });
         } catch (error) {
             console.error('Get subject by slug error:', error);
             res.status(500).json({ error: 'Failed to get subject' });
@@ -209,10 +382,14 @@ export class DataController {
                 Level.find({}, { title: 1, schoolId: 1 }).lean(),
             ]);
             const schoolMap = new Map((schools as any[]).map(s => [String(s._id), generateSlug(s.title)]));
+            // _id + schoolId are included so other sitemap helpers (guidances, subjects,
+            // lessons) can join up to the full school/level chain without an extra DB hit.
             const result = (levels as any[])
                 .filter(l => schoolMap.has(String(l.schoolId)))
                 .map(l => ({
+                    _id: l._id,
                     levelSlug: generateSlug(l.title),
+                    schoolId: l.schoolId,
                     schoolSlug: schoolMap.get(String(l.schoolId)),
                 }));
             cache.set(CACHE_KEY, result, 3600);
@@ -229,8 +406,10 @@ export class DataController {
             const cached = cache.get<any[]>(CACHE_KEY);
             if (cached) { res.json(cached); return; }
 
-            const raw = await Guidance.find({}, { title: 1 }).lean();
-            const result = raw.map((g: any) => ({ _id: g._id, slug: generateSlug(g.title) }));
+            // levelId is included so the sitemap generator can join up to school+level
+            // and emit the full hierarchical /courses/<school>/<level>/<guidance> URL.
+            const raw = await Guidance.find({}, { title: 1, levelId: 1 }).lean();
+            const result = raw.map((g: any) => ({ _id: g._id, slug: generateSlug(g.title), levelId: g.levelId }));
             cache.set(CACHE_KEY, result, 3600);
             res.json(result);
         } catch (error) {
@@ -238,15 +417,16 @@ export class DataController {
         }
     }
 
-    // Sitemap-only: all subjects as { _id, slug }
+    // Sitemap-only: all subjects with their guidanceId so the sitemap can build the full
+    // hierarchical URL (school → level → guidance? → subject).
     static async getAllSubjectsForSitemap(_req: AuthRequest, res: Response): Promise<void> {
         try {
             const CACHE_KEY = 'sitemap:subjects';
             const cached = cache.get<any[]>(CACHE_KEY);
             if (cached) { res.json(cached); return; }
 
-            const raw = await Subject.find({}, { title: 1 }).lean();
-            const result = raw.map((s: any) => ({ _id: s._id, slug: generateSlug(s.title) }));
+            const raw = await Subject.find({}, { title: 1, guidanceId: 1 }).lean();
+            const result = raw.map((s: any) => ({ _id: s._id, slug: generateSlug(s.title), guidanceId: s.guidanceId }));
             cache.set(CACHE_KEY, result, 3600);
             res.json(result);
         } catch (error) {
@@ -254,15 +434,16 @@ export class DataController {
         }
     }
 
-    // Sitemap-only: all lessons as { _id, slug } — lightweight, no full content
+    // Sitemap-only: all lessons with their subjectId so the sitemap can build the full
+    // hierarchical URL. Title is omitted; only the slug is needed.
     static async getAllLessonsForSitemap(_req: AuthRequest, res: Response): Promise<void> {
         try {
             const CACHE_KEY = 'sitemap:lessons';
             const cached = cache.get<any[]>(CACHE_KEY);
             if (cached) { res.json(cached); return; }
 
-            const raw = await Lesson.find({}, { title: 1 }).lean();
-            const result = raw.map((l: any) => ({ _id: l._id, slug: generateSlug(l.title) }));
+            const raw = await Lesson.find({}, { title: 1, subjectId: 1 }).lean();
+            const result = raw.map((l: any) => ({ _id: l._id, slug: generateSlug(l.title), subjectId: l.subjectId }));
             cache.set(CACHE_KEY, result, 3600);
             res.json(result);
         } catch (error) {
@@ -375,7 +556,7 @@ export class DataController {
     static async createLesson(req: AuthRequest, res: Response): Promise<void> {
         try {
             const lesson = await Lesson.create(req.body);
-            cache.invalidatePrefix('curriculum:lessons');
+            invalidateLessonRelatedCaches();
             res.status(201).json(lesson);
         } catch (error) {
             console.error('Create lesson error:', error);
@@ -649,7 +830,7 @@ export class DataController {
                 res.status(404).json({ error: 'Lesson not found' });
                 return;
             }
-            cache.invalidatePrefix('curriculum:lessons');
+            invalidateLessonRelatedCaches();
             res.json(lesson);
         } catch (error) {
             console.error('Update lesson error:', error);
@@ -730,7 +911,7 @@ export class DataController {
                 res.status(404).json({ error: 'Lesson not found' });
                 return;
             }
-            cache.invalidatePrefix('curriculum:lessons');
+            invalidateLessonRelatedCaches();
             res.json({ message: 'Lesson deleted successfully' });
         } catch (error) {
             console.error('Delete lesson error:', error);
@@ -790,6 +971,10 @@ export class DataController {
                 status: 'pending'
             });
             await contribution.save();
+
+            // A lesson's resources (or a whole new lesson) changed — drop all derived caches
+            // so the subject listing and cards reflect the new resource counts immediately.
+            if (targetLesson) invalidateLessonRelatedCaches();
 
             res.status(201).json({
                 message: 'Resource contributed successfully',

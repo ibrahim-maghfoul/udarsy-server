@@ -35,6 +35,11 @@ export interface INews extends Document<string> {
     language?: string;   // 'ar' | 'fr' | 'mixed'
     status?: string;     // 'open' | 'closed' | 'unknown'
 
+    translations?: {
+        ar?: { title?: string; description?: string; content_blocks?: any[] };
+        fr?: { title?: string; description?: string; content_blocks?: any[] };
+    };
+
     viewCount: number;
     rating: {
         average: number;
@@ -80,6 +85,19 @@ const NewsSchema = new Schema<INews>({
     content_sections: [{ heading: String, body: [String] }],
     language: { type: String, enum: ['ar', 'fr', 'mixed'], default: 'mixed' },
     status: { type: String, enum: ['open', 'closed', 'unknown'], default: 'unknown', index: true },
+
+    translations: {
+        ar: {
+            title: { type: String },
+            description: { type: String },
+            content_blocks: [{ type: Schema.Types.Mixed }],
+        },
+        fr: {
+            title: { type: String },
+            description: { type: String },
+            content_blocks: [{ type: Schema.Types.Mixed }],
+        },
+    },
 
     viewCount: { type: Number, default: 0 },
     rating: {

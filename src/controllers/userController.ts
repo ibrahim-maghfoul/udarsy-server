@@ -113,6 +113,110 @@ export class UserController {
             }
 
             const u = user as any;
+
+            // Self-heal: fix stale lessonId/subjectId values caused by curriculum re-imports
+            const progressLessons: any[] = u.progress?.lessons || [];
+            if (progressLessons.length > 0) {
+                try {
+                    const lessonIds = progressLessons.map((l: any) => l.lessonId).filter(Boolean);
+                    const lessonDocs = await Lesson.find(
+                        { $or: [{ _id: { $in: lessonIds } }, { slug: { $in: lessonIds } }] },
+                        'slug subjectId'
+                    ).lean();
+                    const byId = new Map(lessonDocs.map((l: any) => [String(l._id), { slug: l.slug, subjectId: String((l as any).subjectId || '') }]));
+                    const bySlug = new Map(lessonDocs.map((l: any) => [String(l.slug), { slug: l.slug, subjectId: String((l as any).subjectId || '') }]));
+
+                    let repaired = false;
+                    const repairs: Promise<any>[] = [];
+                    const orphaned: any[] = [];
+
+                    // Phase 1: repair entries found in DB (UUID → slug, fix subjectId)
+                    for (const l of u.progress.lessons) {
+                        const info = byId.get(l.lessonId) || bySlug.get(l.lessonId);
+                        if (!info) { orphaned.push(l); continue; }
+                        const oldLessonId = l.lessonId;
+                        if (info.slug && l.lessonId !== info.slug) {
+                            l.lessonId = info.slug;
+                            repairs.push(User.updateOne(
+                                { _id: u._id, 'progress.lessons.lessonId': oldLessonId },
+                                { $set: { 'progress.lessons.$.lessonId': info.slug, 'progress.lessons.$.subjectId': info.subjectId } }
+                            ));
+                            repaired = true;
+                        } else if (info.subjectId && l.subjectId !== info.subjectId) {
+                            l.subjectId = info.subjectId;
+                            repairs.push(User.updateOne(
+                                { _id: u._id, 'progress.lessons.lessonId': l.lessonId },
+                                { $set: { 'progress.lessons.$.subjectId': info.subjectId } }
+                            ));
+                            repaired = true;
+                        }
+                    }
+
+                    // Phase 2: recover orphaned entries via resource URL or docId matching
+                    console.log(`[repair] orphaned=${orphaned.length} phase1-repairs=${repairs.length}`);
+                    let phase2Recovered = 0;
+                    for (const l of orphaned) {
+                        if (!l.completedResources?.length) continue;
+                        const urlsToSearch: string[] = [];
+                        const docIdsToSearch: string[] = [];
+                        for (const rid of l.completedResources) {
+                            try {
+                                const decoded = decodeURIComponent(Buffer.from(rid, 'base64').toString('utf8'));
+                                if (decoded.startsWith('http')) {
+                                    urlsToSearch.push(decoded);
+                                } else {
+                                    docIdsToSearch.push(rid); // base64 decoded but not a URL — likely a docId
+                                }
+                            } catch {
+                                docIdsToSearch.push(rid); // not valid base64 — treat as raw docId
+                            }
+                        }
+                        console.log(`[repair] entry lessonId=${l.lessonId} urls=${urlsToSearch.length} docIds=${docIdsToSearch.length}`);
+                        if (!urlsToSearch.length && !docIdsToSearch.length) continue;
+                        const conditions: any[] = [];
+                        if (urlsToSearch.length) {
+                            conditions.push(
+                                { 'coursesPdf.url': { $in: urlsToSearch } },
+                                { 'videos.url': { $in: urlsToSearch } },
+                                { 'exercices.url': { $in: urlsToSearch } },
+                                { 'exams.url': { $in: urlsToSearch } },
+                                { 'resourses.url': { $in: urlsToSearch } },
+                            );
+                        }
+                        if (docIdsToSearch.length) {
+                            conditions.push(
+                                { 'coursesPdf.docId': { $in: docIdsToSearch } },
+                                { 'videos.docId': { $in: docIdsToSearch } },
+                                { 'exercices.docId': { $in: docIdsToSearch } },
+                                { 'exams.docId': { $in: docIdsToSearch } },
+                                { 'resourses.docId': { $in: docIdsToSearch } },
+                            );
+                        }
+                        const match = await Lesson.findOne({ $or: conditions }, '_id subjectId').lean();
+                        console.log(`[repair]   match=${match ? String((match as any)._id) : 'NOT FOUND'}`);
+                        if (!match) continue;
+                        const newLessonId = String((match as any)._id);
+                        const newSubjectId = String((match as any).subjectId || '');
+                        const oldLessonId = l.lessonId;
+                        l.lessonId = newLessonId;
+                        l.subjectId = newSubjectId;
+                        repairs.push(User.updateOne(
+                            { _id: u._id, 'progress.lessons.lessonId': oldLessonId },
+                            { $set: { 'progress.lessons.$.lessonId': newLessonId, 'progress.lessons.$.subjectId': newSubjectId } }
+                        ));
+                        repaired = true;
+                        phase2Recovered++;
+                    }
+                    console.log(`[repair] phase2-recovered=${phase2Recovered}`);
+
+                    if (repaired && repairs.length > 0) {
+                        Promise.all(repairs).catch(err => console.error('progress repair failed:', err));
+                    }
+                } catch (err) {
+                    console.error('progress self-heal error:', err);
+                }
+            }
+
             res.json({
                 id: u._id,
                 email: u.email,
@@ -206,6 +310,18 @@ export class UserController {
                     res.status(400).json({ error: 'Invalid phone number format' });
                     return;
                 }
+            }
+
+            // Reset lesson progress when switching guidance (opt-in via resetProgress flag).
+            // Progress entries reference subjectIds scoped to the previous guidance; keeping
+            // them after a path change makes subject cards show 0% on the new path. Points
+            // and activity history are preserved.
+            if (req.body.resetProgress === true && filteredUpdates.selectedPath?.guidanceId) {
+                filteredUpdates['progress.lessons'] = [];
+                filteredUpdates['progress.documentsOpened'] = 0;
+                filteredUpdates['progress.videosWatched'] = 0;
+                filteredUpdates['progress.learningTime'] = 0;
+                filteredUpdates['progress.timeSpentHistory'] = [];
             }
 
             const user = await User.findByIdAndUpdate(

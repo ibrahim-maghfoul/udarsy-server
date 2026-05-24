@@ -11,7 +11,8 @@ router.post('/toggle-favorite', authMiddleware, ProgressController.toggleLessonF
 router.get('/favorites', authMiddleware, ProgressController.getFavoriteLessons);
 router.get('/subject/:subjectId', authMiddleware, ProgressController.getSubjectProgress);
 router.get('/lesson/:lessonId', authMiddleware, ProgressController.getLessonProgressById);
-router.post('/update-resource-count', authMiddleware, ProgressController.updateLessonResourceCount);
 router.post('/track-session', authMiddleware, ProgressController.trackSessionTime);
+router.post('/reset', authMiddleware, ProgressController.resetProgress);
+router.get('/guidances', authMiddleware, ProgressController.getGuidancesWithProgress);
 
 export default router;
