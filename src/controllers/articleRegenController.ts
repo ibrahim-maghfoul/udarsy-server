@@ -6,6 +6,7 @@ import { PutObjectCommand } from '@aws-sdk/client-s3';
 import sharp from 'sharp';
 import { r2Client, r2Url } from '../config/r2';
 import { config } from '../config';
+import { inferCategory } from '../utils/categoryInference';
 
 // ─── Paths & R2 ──────────────────────────────────────────────────────────────
 
@@ -523,7 +524,7 @@ export class ArticleRegenController {
                 title:       article.title,
                 description: article.excerpt,
                 content:     finalHtml,
-                category:    article.category || 'General',
+                category:    inferCategory(article.slug, article.title, article.category),
                 slug:        article.slug,
                 source_url:  article.sourceUrl,
                 language:    detectLanguage(article.contentHtml),

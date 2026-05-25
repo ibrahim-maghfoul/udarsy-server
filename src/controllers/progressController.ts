@@ -142,7 +142,7 @@ export class ProgressController {
     // POST /progress/track-view — record that a resource was opened
     static async trackResourceView(req: AuthRequest, res: Response): Promise<void> {
         try {
-            const { lessonId, subjectId, resourceType } = req.body;
+            const { lessonId, subjectId, resourceId, resourceType } = req.body;
             if (!lessonId) { res.status(400).json({ error: 'lessonId is required' }); return; }
 
             const user = await User.findById(req.userId).select('progress points subscription pointsPremiumGrantedAt');
@@ -151,6 +151,10 @@ export class ProgressController {
 
             const entry = await ProgressController.getOrCreateLessonEntry(user, lessonId, subjectId);
             entry.lastAccessed = new Date();
+            if (resourceId) {
+                entry.lastResourceId = resourceId;
+                entry.lastResourceType = resourceType || '';
+            }
 
             if (resourceType === 'video') {
                 user.progress.videosWatched = (user.progress.videosWatched || 0) + 1;
@@ -174,7 +178,7 @@ export class ProgressController {
     // POST /progress/update-progress — accumulate time spent on a resource
     static async updateResourceProgress(req: AuthRequest, res: Response): Promise<void> {
         try {
-            const { lessonId, subjectId, additionalTimeSpent } = req.body;
+            const { lessonId, subjectId, resourceId, resourceType, additionalTimeSpent } = req.body;
             if (!lessonId) { res.status(400).json({ error: 'lessonId is required' }); return; }
 
             const seconds = Math.max(0, Math.floor(Number(additionalTimeSpent) || 0));
@@ -186,6 +190,10 @@ export class ProgressController {
             const entry = await ProgressController.getOrCreateLessonEntry(user, lessonId, subjectId);
             entry.totalTimeSpent = (entry.totalTimeSpent || 0) + seconds;
             entry.lastAccessed = new Date();
+            if (resourceId) {
+                entry.lastResourceId = resourceId;
+                entry.lastResourceType = resourceType || entry.lastResourceType || '';
+            }
 
             ProgressController.recomputeLearningTime(user);
             ProgressController.addToday(user, Math.round(seconds / 60), 0);
@@ -222,6 +230,8 @@ export class ProgressController {
                 user.points = Math.max(0, (user.points || 0) - 10);
             }
             entry.lastAccessed = new Date();
+            entry.lastResourceId = resourceId;
+            entry.lastResourceType = resourceType || entry.lastResourceType || '';
 
             user.markModified('progress');
             await user.save();

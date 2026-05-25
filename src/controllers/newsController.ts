@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { News } from '../models/News';
 import { NewsQuestion } from '../models/NewsQuestion';
+import { inferCategory } from '../utils/categoryInference';
 
 export class NewsController {
     // GET /api/news — list all, with optional pagination
@@ -176,7 +177,7 @@ export class NewsController {
                                 description,
                                 imageUrl,
                                 image_alt: imageAlt,
-                                category: art.category || 'General',
+                                category: inferCategory(art.slug || '', art.title || '', art.category),
                                 type: art.type || 'Information',
                                 card_date: art.card_date || '',
                                 url: sourceUrl,

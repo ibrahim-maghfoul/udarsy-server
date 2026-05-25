@@ -74,6 +74,8 @@ export interface IUser extends Document {
             totalTimeSpent: number; // seconds
             completedResources: string[];
             totalResourcesCount: number; // snapshot of the lesson's resource count
+            lastResourceId?: string;   // resource the user was last viewing in this lesson
+            lastResourceType?: string; // type bucket (coursesPdf, videos, exercices, exams, resourses)
         }[];
     };
     settings: {
@@ -157,6 +159,8 @@ const UserSchema = new Schema<IUser>({
             totalTimeSpent: { type: Number, default: 0 },
             completedResources: { type: [String], default: [] },
             totalResourcesCount: { type: Number, default: 0 },
+            lastResourceId: { type: String, default: '' },
+            lastResourceType: { type: String, default: '' },
         }],
     },
     settings: {
