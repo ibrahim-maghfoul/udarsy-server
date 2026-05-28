@@ -223,6 +223,7 @@ export class UserController {
                 displayName: u.displayName,
                 photoURL: u.photoURL,
                 isPremium: u.subscription?.plan === 'premium' || u.subscription?.plan === 'pro',
+                isVerified: u.isVerified ?? false,
                 level: u.level,
                 subscription: u.subscription,
                 progress: u.progress,
