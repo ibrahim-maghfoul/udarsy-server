@@ -102,41 +102,88 @@ export const sendVerificationEmail = async (to: string, token: string) => {
     });
 };
 
-export const sendPasswordResetEmail = async (to: string, token: string) => {
+export type EmailLocale = 'ar' | 'fr' | 'en';
+
+const RESET_COPY: Record<EmailLocale, {
+    dir: 'rtl' | 'ltr';
+    tagline: string;
+    subject: string;
+    text: (link: string) => string;
+    title: string;
+    intro: string;
+    cta_lead: string;
+    button: string;
+    disclaimer: string; // may contain <strong>
+}> = {
+    ar: {
+        dir: 'rtl',
+        tagline: 'منصة التعلم الرقمي',
+        subject: 'إعادة تعيين كلمة المرور — Udarsy',
+        text: (link) => `اضغط على هذا الرابط لإعادة تعيين كلمة مرورك: ${link}\n\nهذا الرابط صالح لمدة ساعة واحدة فقط.`,
+        title: 'إعادة تعيين كلمة المرور',
+        intro: 'تلقينا طلباً لإعادة تعيين كلمة مرور حسابك في Udarsy.',
+        cta_lead: 'اضغط على الزر أدناه لإنشاء كلمة مرور جديدة.',
+        button: 'إعادة تعيين كلمة المرور',
+        disclaimer: 'هذا الرابط صالح لمدة <strong>ساعة واحدة</strong> فقط. إذا لم تطلب إعادة تعيين كلمة المرور، تجاهل هذه الرسالة — حسابك بأمان.',
+    },
+    fr: {
+        dir: 'ltr',
+        tagline: 'Plateforme d\'apprentissage numérique',
+        subject: 'Réinitialiser votre mot de passe — Udarsy',
+        text: (link) => `Cliquez sur ce lien pour réinitialiser votre mot de passe : ${link}\n\nCe lien est valable 1 heure seulement.`,
+        title: 'Réinitialiser votre mot de passe',
+        intro: 'Nous avons reçu une demande de réinitialisation du mot de passe de votre compte Udarsy.',
+        cta_lead: 'Cliquez sur le bouton ci-dessous pour créer un nouveau mot de passe.',
+        button: 'Réinitialiser le mot de passe',
+        disclaimer: 'Ce lien est valable <strong>1 heure</strong>. Si vous n\'avez pas demandé cette réinitialisation, ignorez cet email — votre compte est en sécurité.',
+    },
+    en: {
+        dir: 'ltr',
+        tagline: 'Digital learning platform',
+        subject: 'Reset your password — Udarsy',
+        text: (link) => `Click this link to reset your password: ${link}\n\nThis link is valid for 1 hour only.`,
+        title: 'Reset your password',
+        intro: 'We received a request to reset the password for your Udarsy account.',
+        cta_lead: 'Click the button below to create a new password.',
+        button: 'Reset password',
+        disclaimer: 'This link is valid for <strong>1 hour</strong>. If you did not request a password reset, you can ignore this email — your account is safe.',
+    },
+};
+
+export const sendPasswordResetEmail = async (to: string, token: string, locale: EmailLocale = 'ar') => {
     const link = `${config.frontendUrl}/reset-password?token=${token}`;
+    const c = RESET_COPY[locale] ?? RESET_COPY.ar;
 
     return sendEmail({
         to,
         from: '"Udarsy" <noreply@udarsy.com>',
-        subject: 'إعادة تعيين كلمة المرور — Udarsy',
-        text: `اضغط على هذا الرابط لإعادة تعيين كلمة مرورك: ${link}\n\nهذا الرابط صالح لمدة ساعة واحدة فقط.`,
+        subject: c.subject,
+        text: c.text(link),
         html: `<!DOCTYPE html>
-<html dir="rtl" lang="ar">
+<html dir="${c.dir}" lang="${locale}">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
 <body style="margin:0;padding:0;background:#f5f7fa;font-family:Arial,sans-serif;">
   <div style="max-width:560px;margin:40px auto;background:#fff;border-radius:12px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08);">
     <div style="background:#3aaa6a;padding:28px 40px 24px;text-align:center;">
       ${logoImgTag}
       <h1 style="color:#fff;margin:0;font-size:22px;font-weight:700;letter-spacing:-0.5px;">Udarsy</h1>
-      <p style="color:rgba(255,255,255,0.85);margin:4px 0 0;font-size:12px;">منصة التعلم الرقمي</p>
+      <p style="color:rgba(255,255,255,0.85);margin:4px 0 0;font-size:12px;">${c.tagline}</p>
     </div>
     <div style="padding:40px;">
-      <h2 style="color:#1a1a2e;margin:0 0 16px;font-size:20px;font-weight:700;">إعادة تعيين كلمة المرور</h2>
+      <h2 style="color:#1a1a2e;margin:0 0 16px;font-size:20px;font-weight:700;">${c.title}</h2>
       <p style="color:#555;line-height:1.8;margin:0 0 8px;font-size:15px;">
-        تلقينا طلباً لإعادة تعيين كلمة مرور حسابك في Udarsy.
+        ${c.intro}
       </p>
       <p style="color:#555;line-height:1.8;margin:0 0 32px;font-size:15px;">
-        اضغط على الزر أدناه لإنشاء كلمة مرور جديدة.
+        ${c.cta_lead}
       </p>
       <div style="text-align:center;margin-bottom:32px;">
         <a href="${link}" style="background:#3aaa6a;color:#fff;text-decoration:none;padding:14px 40px;border-radius:8px;font-size:16px;font-weight:600;display:inline-block;">
-          إعادة تعيين كلمة المرور
+          ${c.button}
         </a>
       </div>
       <p style="color:#999;font-size:13px;line-height:1.7;margin:0;border-top:1px solid #f0f0f0;padding-top:20px;">
-        هذا الرابط صالح لمدة <strong>ساعة واحدة</strong> فقط. إذا لم تطلب إعادة تعيين كلمة المرور، تجاهل هذه الرسالة — حسابك بأمان.
-        <br><br>
-        Ce lien est valable <strong>1 heure</strong>. Si vous n'avez pas demandé cette réinitialisation, ignorez cet email — votre compte est en sécurité.
+        ${c.disclaimer}
       </p>
     </div>
     <div style="background:#f9fafb;padding:16px 40px;text-align:center;border-top:1px solid #eee;">

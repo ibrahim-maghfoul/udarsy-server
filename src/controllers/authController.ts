@@ -407,7 +407,7 @@ export class AuthController {
     // Request password reset
     static async forgotPassword(req: AuthRequest, res: Response): Promise<void> {
         try {
-            const { email } = req.body;
+            const { email, locale } = req.body;
             if (!email) {
                 res.status(400).json({ error: 'Email is required' });
                 return;
@@ -427,7 +427,10 @@ export class AuthController {
             user.resetPasswordTokenExpiry = new Date(Date.now() + 60 * 60 * 1000); // 1h
             await user.save();
 
-            sendPasswordResetEmail(user.email, resetToken).catch((err) =>
+            const emailLocale: 'ar' | 'fr' | 'en' =
+                locale === 'fr' || locale === 'en' || locale === 'ar' ? locale : 'ar';
+
+            sendPasswordResetEmail(user.email, resetToken, emailLocale).catch((err) =>
                 console.error('Failed to send password reset email:', err)
             );
 
