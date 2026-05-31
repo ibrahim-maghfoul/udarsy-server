@@ -57,6 +57,22 @@ export class UserController {
         } catch (error) { res.status(500).json({ error: 'Failed to update subscription' }); }
     }
 
+    // Admin: set a user's email-verification status (unlock gated features
+    // without forcing them through the email link — used for legacy/Google
+    // accounts and support overrides).
+    static async setUserVerified(req: AuthRequest, res: Response): Promise<void> {
+        try {
+            const { isVerified } = req.body;
+            if (typeof isVerified !== 'boolean') { res.status(400).json({ error: 'isVerified must be a boolean' }); return; }
+            const update: any = { isVerified };
+            // Clearing any pending token keeps state consistent when marking verified.
+            if (isVerified) { update.verificationToken = undefined; update.verificationTokenExpiry = undefined; }
+            const user = await User.findByIdAndUpdate(req.params.id, update, { new: true }).select('-password -refreshToken');
+            if (!user) { res.status(404).json({ error: 'User not found' }); return; }
+            res.json(user);
+        } catch (error) { res.status(500).json({ error: 'Failed to update verification status' }); }
+    }
+
     // Admin: delete any user
     static async deleteUserAdmin(req: AuthRequest, res: Response): Promise<void> {
         try {

@@ -297,6 +297,14 @@ export class AuthController {
                 }
             }
 
+            // Google has already verified this email address, so the account is
+            // verified by definition. Without this, Google sign-ins land with the
+            // schema default (isVerified:false) and get locked out of gated
+            // features (e.g. profile charts) despite a verified email.
+            if (!user.isVerified) {
+                user.isVerified = true;
+            }
+
             const sessionId = generateSessionId();
             const accessToken = generateAccessToken(user._id.toString(), sessionId);
             const refreshToken = generateRefreshToken(user._id.toString());
@@ -328,7 +336,11 @@ export class AuthController {
                     schoolName: user.schoolName,
                     studyLocation: user.studyLocation,
                     role: user.role,
+                    progress: user.progress,
+                    isPremium: user.isPremium,
+                    settings: user.settings,
                     points: user.points,
+                    isVerified: user.isVerified,
                 },
                 token: accessToken,
                 isNewUser,

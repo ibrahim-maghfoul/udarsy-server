@@ -8,6 +8,7 @@ const router = Router();
 router.get('/all', authMiddleware, adminMiddleware, UserController.getAllUsers);
 router.patch('/admin/:id/role', authMiddleware, adminMiddleware, UserController.setUserRole);
 router.patch('/admin/:id/subscription', authMiddleware, adminMiddleware, UserController.setUserSubscription);
+router.patch('/admin/:id/verify', authMiddleware, adminMiddleware, UserController.setUserVerified);
 router.delete('/admin/:id', authMiddleware, adminMiddleware, UserController.deleteUserAdmin);
 router.get('/admin/feedback', authMiddleware, adminMiddleware, UserController.getAllFeedback);
 router.patch('/admin/feedback/:id/status', authMiddleware, adminMiddleware, UserController.updateFeedbackStatus);
