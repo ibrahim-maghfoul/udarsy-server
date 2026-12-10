@@ -12,6 +12,7 @@ export interface IAiAnswer extends Document {
     lessonTitle: string;
     answer: string;
     language: string; // 'fr' | 'ar' | 'en'
+    userId: string; // who generated (or last regenerated) this answer
     ratings: IAiRating[];
     avgRating: number;
     ratingCount: number;
@@ -31,6 +32,7 @@ const AiAnswerSchema = new Schema<IAiAnswer>({
     lessonTitle: { type: String, default: '' },
     answer: { type: String, required: true },
     language: { type: String, default: 'fr', enum: ['fr', 'ar', 'en'] },
+    userId: { type: String, default: '', index: true },
     ratings: { type: [AiRatingSchema], default: [] },
     avgRating: { type: Number, default: 0 },
     ratingCount: { type: Number, default: 0 },

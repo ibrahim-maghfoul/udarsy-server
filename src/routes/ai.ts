@@ -208,14 +208,14 @@ router.post('/explain', authMiddleware, async (req: AuthRequest, res: Response) 
             });
         }
 
-        // Regeneration limit logic
-        if (forceRegenerate) {
+        // Regeneration limit logic — admins have unlimited usage (for testing)
+        if (forceRegenerate && user.role !== 'admin') {
             const todayStart = new Date();
             todayStart.setHours(0, 0, 0, 0);
 
             let currentCount = user.aiRegenCountToday || 0;
             const lastRegen = user.aiLastRegenDate;
-            
+
             // Reset count if last regen was before today
             if (!lastRegen || new Date(lastRegen) < todayStart) {
                 currentCount = 0;
@@ -229,7 +229,7 @@ router.post('/explain', authMiddleware, async (req: AuthRequest, res: Response) 
                 return res.status(429).json({ error: `You have reached your daily limit of ${limit} AI regenerations for your ${plan} plan. Please upgrade or try again tomorrow.` });
             }
 
-            await User.findByIdAndUpdate(req.userId, { 
+            await User.findByIdAndUpdate(req.userId, {
                 aiLastRegenDate: new Date(),
                 aiRegenCountToday: currentCount + 1
             });
@@ -275,10 +275,11 @@ router.post('/explain', authMiddleware, async (req: AuthRequest, res: Response) 
         const answer = data.choices?.[0]?.message?.content;
         if (!answer) return res.status(500).json({ error: 'Empty response from AI' });
 
-        // Upsert: replace if regenerating, create if new
+        // Upsert: replace if regenerating, create if new. Records the user who
+        // generated it so admins can see who used the AI.
         await AiAnswer.findOneAndUpdate(
             { docId, language: resolvedLang },
-            { docId, documentTitle, lessonTitle: lessonTitle || '', documentUrl, answer, language: resolvedLang, ratings: [], avgRating: 0, ratingCount: 0 },
+            { docId, documentTitle, lessonTitle: lessonTitle || '', documentUrl, answer, language: resolvedLang, userId: req.userId, ratings: [], avgRating: 0, ratingCount: 0 },
             { upsert: true, new: true, setDefaultsOnInsert: true }
         );
 
@@ -295,9 +296,28 @@ router.post('/ask', authMiddleware, async (req: AuthRequest, res: Response) => {
     try {
         if (!req.userId) return res.status(401).json({ error: 'Authentication required' });
 
-        const { docId, documentTitle, lessonTitle, documentUrl = '', question, language = 'fr' } = req.body;
+        const { docId, documentTitle, lessonTitle, documentUrl = '', question, language = 'fr', history = [] } = req.body;
         if (!question?.trim()) return res.status(400).json({ error: 'Question is required' });
         if (!docId || !documentTitle) return res.status(400).json({ error: 'docId and documentTitle are required' });
+
+        const user = await User.findById(req.userId).lean();
+        const isAdmin = user?.role === 'admin';
+
+        // Normalize the prior conversation so the AI keeps context. Keep at most
+        // the last 40 turns (20 Q&A pairs) and clamp each message length.
+        const priorTurns: Array<{ role: 'user' | 'assistant'; content: string }> = Array.isArray(history)
+            ? history
+                .filter((m: any) => m && typeof m.content === 'string' && (m.role === 'user' || m.role === 'assistant'))
+                .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 4000) }))
+                .slice(-40)
+            : [];
+
+        // Universal hard cap: every user is limited to 20 messages per chat
+        // (admins are exempt for testing).
+        const userMessageCount = priorTurns.filter((m) => m.role === 'user').length;
+        if (!isAdmin && userMessageCount >= 20) {
+            return res.status(429).json({ error: 'You have reached the 20-message limit for this conversation.' });
+        }
 
         const openaiKey = process.env.OPENAI_API_KEY;
         if (!openaiKey) return res.status(503).json({ error: 'AI service not configured' });
@@ -356,6 +376,7 @@ Answer only the student's question based on this document. Be precise and pedago
                 model: 'gpt-4o-mini',
                 messages: [
                     { role: 'system', content: systemPrompt },
+                    ...priorTurns,
                     { role: 'user', content: question.trim() },
                 ],
                 max_tokens: 1200,

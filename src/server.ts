@@ -32,6 +32,7 @@ import adminRoutes from './routes/admin';
 import moroccanHolidaysRoutes from './routes/moroccanHolidays';
 import articleRegenRoutes from './routes/articleRegen';
 import blogRoutes from './routes/blog';
+import automationRoutes from './routes/automation';
 import { handleChatConnection } from './sockets/chat';
 import { initSocketManager } from './sockets/socketManager';
 import { verifyAccessToken } from './utils/auth';
@@ -162,6 +163,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/moroccan-holidays', moroccanHolidaysRoutes);
 app.use('/api/article-regen', articleRegenRoutes);
 app.use('/api/blog', blogRoutes);
+app.use('/api/automation', automationRoutes);
 // 404 handler
 app.use((_req: Request, res: Response) => {
     res.status(404).json({ error: 'Route not found' });
